@@ -1,72 +1,93 @@
-// Ember Clash — the screenshot scenes behind ?shot=start|fight|ko|win.
-// Each one plays the real rules forward from a fresh match for a fixed
-// time, steered by the autopilot, so the frame is what a real game looks
-// like and the same seed always gives the same frame. The 'ko' scene
-// starts one fighter at low health so the knockout lands on cue. The
-// 'fight' scene keeps playing until the frozen frame shows a limb out, a
-// fireball in flight or hit sparks in the air.
+// Ember Clash — the screenshot driver. For ?shot=<name> it stages one
+// exact frame by hand (title, a kick landing with sparks, the K.O.
+// banner, the winner screen), paints it once, and raises
+// window.__shotReady. The random stream is seeded from the URL, so the
+// same shot always paints the same bytes.
 
-import { autopilot, makeGame, resetGame, stepGame, STEP } from './sim.js';
+import { makeGame, stepGame, blankInput } from './sim.js';
 
-const FIGHT_SECONDS = 6;
-const LIMIT_SECONDS = 70;
-
-/** True when the frame would show a strike: a fist or foot extended, a
- *  fireball flying, or a burst of hit sparks. */
-function frameShowsAction(game) {
-  const midStrike = (f) =>
-    (f.state === 'punch' && f.stateT >= 0.06 && f.stateT <= 0.25) ||
-    (f.state === 'kick' && f.stateT >= 0.13 && f.stateT <= 0.45);
-  return midStrike(game.p1) || midStrike(game.p2) || game.projectiles.length > 0 || game.particles.length > 10;
+function mulberry32(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
-/** Stage `name` on `game` and return the screen to draw over it. */
-export function stageShot(name, game) {
-  resetGame(game);
-  if (name === 'fight') {
-    // Skip the intro, then let both autopilots brawl: the frame shows two
-    // fighters mid-exchange with health already chipped away.
-    game.phase = 'fight';
-    game.phaseT = 0;
-    for (let i = 0; i < FIGHT_SECONDS / STEP; i += 1) {
-      stepGame(game, autopilot(game, game.p1, game.p2), autopilot(game, game.p2, game.p1));
-      if (game.phase !== 'fight') break;
+function faceOff(g, x1, x2) {
+  g.phase = 'fight';
+  g.p1.x = x1;
+  g.p2.x = x2;
+  g.p1.y = 600;
+  g.p2.y = 600;
+  g.p1.facing = 1;
+  g.p2.facing = -1;
+  g.p1.state = 'idle';
+  g.p2.state = 'idle';
+  g.p1.onGround = true;
+  g.p2.onGround = true;
+}
+
+export function setupShots(api) {
+  const params = new URLSearchParams(location.search);
+  const shot = params.get('shot') || 'start';
+  const seed = Number(params.get('seed') || 1);
+  Math.random = mulberry32(seed);
+
+  if (shot === 'fight') {
+    // Ember's kick landing on Tide, sparks fresh in the air.
+    api.startFight();
+    const g = api.getGame();
+    faceOff(g, 570, 670);
+    const kick = blankInput();
+    kick.kick = true;
+    for (let i = 0; i < 40; i++) {
+      stepGame(g, i === 0 ? kick : blankInput(), blankInput());
+      if (g.lastHit && g.particles.length > 0) break;
     }
-    // Keep playing (up to 4 more seconds) until the frozen frame shows an
-    // attack landing, so the screenshot proves the moves have reach.
-    for (let i = 0; i < 4 / STEP; i += 1) {
-      if (game.phase !== 'fight' || frameShowsAction(game)) break;
-      stepGame(game, autopilot(game, game.p1, game.p2), autopilot(game, game.p2, game.p1));
+  } else if (shot === 'ko') {
+    // One punch from full health ends it: the K.O. banner up.
+    api.startFight();
+    const g = api.getGame();
+    faceOff(g, 600, 650);
+    g.p2.hp = 5;
+    const punch = blankInput();
+    punch.punch = true;
+    for (let i = 0; i < 40; i++) {
+      stepGame(g, i === 0 ? punch : blankInput(), blankInput());
+      if (g.phase === 'ko') break;
     }
-    return game.phase === 'fight' ? 'fight' : 'over';
+    for (let i = 0; i < 3; i++) stepGame(g, blankInput(), blankInput());
+  } else if (shot === 'win') {
+    // The same K.O., played out to the winner screen.
+    api.startFight();
+    const g = api.getGame();
+    faceOff(g, 600, 650);
+    g.p2.hp = 5;
+    const punch = blankInput();
+    punch.punch = true;
+    for (let i = 0; i < 40; i++) {
+      stepGame(g, i === 0 ? punch : blankInput(), blankInput());
+      if (g.phase === 'ko') break;
+    }
+    for (let i = 0; i < 200; i++) {
+      stepGame(g, blankInput(), blankInput());
+      if (g.phase === 'over') break;
+    }
+    api.setScreen('over');
+  } else {
+    // Title screen: the arena, the fighters at rest, the name.
+    // The fighters stand wide apart so the title text owns the middle.
+    api.setGame(makeGame());
+    const g = api.getGame();
+    g.p1.x = 300;
+    g.p2.x = 980;
+    api.setScreen('title');
   }
-  if (name === 'ko') {
-    // Tide starts at 8 health so Ember's next clean hit ends the round.
-    game.phase = 'fight';
-    game.phaseT = 0;
-    game.p2.hp = 8;
-    for (let i = 0; i < LIMIT_SECONDS / STEP; i += 1) {
-      stepGame(game, autopilot(game, game.p1, game.p2), autopilot(game, game.p2, game.p1));
-      if (game.phase === 'ko') break;
-    }
-    if (game.phase === 'ko') {
-      // Let the knockout settle: the winner raises a fist, the loser lies
-      // flat, the sparks fade to a readable frame.
-      for (let i = 0; i < 40; i += 1) stepGame(game, autopilot(game, game.p1, game.p2), autopilot(game, game.p2, game.p1));
-    }
-    return game.phase === 'ko' ? 'ko' : 'fight';
-  }
-  if (name === 'win') {
-    // Play a full autopilot match to its end: the frame is the winner screen.
-    game.phase = 'fight';
-    game.phaseT = 0;
-    for (let i = 0; i < LIMIT_SECONDS / STEP; i += 1) {
-      stepGame(game, autopilot(game, game.p1, game.p2), autopilot(game, game.p2, game.p1));
-      if (game.phase === 'over') break;
-    }
-    return 'over';
-  }
-  // start (and anything unknown): the title screen, settled for a moment.
-  game.phase = 'title';
-  return 'title';
+
+  api.draw();
+  window.__shotReady = true;
 }

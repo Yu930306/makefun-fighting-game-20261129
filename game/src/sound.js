@@ -1,72 +1,99 @@
-// Ember Clash — synthesized sound. Every effect is built from oscillators
-// and filtered noise in code; there are no audio files and no network.
-// Sound starts only after the first user gesture (browser autoplay rules).
+// Ember Clash — all sound is synthesized with WebAudio, no audio files.
+// Every action gets its own voice: a punch is a short low thud, a kick
+// a deeper boom, a block a bright metallic ping, a jump a rising sweep,
+// a fireball a falling whoosh, and a K.O. a long low boom.
 
-let ctx = null;
-let muted = false;
+export function createSound() {
+  let ctx = null;
+  let enabled = true;
 
-function ac() {
-  if (ctx) return ctx;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    ctx = new AC();
-  } catch {
-    return null;
+  // The context can only start after a user gesture, so the game calls
+  // unlock() from its start button and its first key press.
+  function unlock() {
+    try {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = new AC();
+      }
+      if (ctx.state === 'suspended') void ctx.resume();
+    } catch (err) {
+      ctx = null;
+    }
   }
-  return ctx;
+
+  function tone(freq, dur, type, vol, slideTo) {
+    if (!ctx || !enabled || ctx.state !== 'running') return;
+    try {
+      const t0 = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+      gain.gain.setValueAtTime(vol, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    } catch (err) {
+      // Silence is always an acceptable fallback.
+    }
+  }
+
+  function noise(dur, vol, lowFreq) {
+    if (!ctx || !enabled || ctx.state !== 'running') return;
+    try {
+      const t0 = ctx.currentTime;
+      const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = lowFreq;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(vol, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(t0);
+    } catch (err) {
+      // Silence is always an acceptable fallback.
+    }
+  }
+
+  return {
+    unlock,
+    setEnabled(v) {
+      enabled = !!v;
+    },
+    punch() {
+      tone(150, 0.09, 'square', 0.22, 70);
+      noise(0.06, 0.12, 900);
+    },
+    kick() {
+      tone(85, 0.15, 'sine', 0.34, 42);
+      noise(0.1, 0.16, 500);
+    },
+    block() {
+      tone(740, 0.06, 'triangle', 0.2, 660);
+      tone(1180, 0.05, 'sine', 0.1);
+    },
+    jump() {
+      tone(280, 0.13, 'sine', 0.14, 580);
+    },
+    special() {
+      tone(880, 0.34, 'sawtooth', 0.12, 170);
+      tone(1320, 0.2, 'sine', 0.08, 1980);
+    },
+    ko() {
+      tone(58, 0.5, 'sine', 0.4, 30);
+      noise(0.4, 0.22, 300);
+    },
+  };
 }
-
-export function unlockSound() {
-  const c = ac();
-  if (c && c.state === 'suspended') c.resume().catch(() => {});
-}
-
-function tone(freq0, freq1, dur, type, gain) {
-  const c = ac();
-  if (!c || muted) return;
-  try {
-    const o = c.createOscillator();
-    const g = c.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(freq0, c.currentTime);
-    o.frequency.exponentialRampToValueAtTime(Math.max(1, freq1), c.currentTime + dur);
-    g.gain.setValueAtTime(gain, c.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur);
-    o.connect(g).connect(c.destination);
-    o.start();
-    o.stop(c.currentTime + dur);
-  } catch { /* sound is decoration; a failure never breaks the game */ }
-}
-
-function noise(dur, filterFreq, gain) {
-  const c = ac();
-  if (!c || muted) return;
-  try {
-    const len = Math.floor(c.sampleRate * dur);
-    const buf = c.createBuffer(1, len, c.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = c.createBufferSource();
-    src.buffer = buf;
-    const f = c.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = filterFreq;
-    const g = c.createGain();
-    g.gain.value = gain;
-    src.connect(f).connect(g).connect(c.destination);
-    src.start();
-  } catch { /* ignore */ }
-}
-
-export const sfx = {
-  punch() { noise(0.09, 900, 0.5); tone(180, 70, 0.09, 'sine', 0.5); },
-  kick() { noise(0.12, 700, 0.55); tone(140, 50, 0.12, 'sine', 0.55); },
-  block() { tone(1200, 900, 0.05, 'square', 0.12); },
-  jump() { tone(280, 520, 0.12, 'sine', 0.18); },
-  special() { tone(300, 1200, 0.25, 'sawtooth', 0.2); noise(0.2, 2400, 0.2); },
-  ko() { noise(0.5, 500, 0.8); tone(90, 30, 0.5, 'sine', 0.8); },
-  win() { tone(523, 523, 0.14, 'triangle', 0.25); setTimeout(() => tone(659, 659, 0.14, 'triangle', 0.25), 140); setTimeout(() => tone(784, 784, 0.3, 'triangle', 0.25), 280); },
-};
-
-export function setMuted(m) { muted = m; }

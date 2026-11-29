@@ -1,22 +1,20 @@
-// Ember Clash — a two-player fighting game entry (Node 22, standard library
-// only): the game is this directory's game/ folder, plain static files a
-// desktop browser loads offline (game/index.html and its ES modules, no
-// library and no network request), and the program hands it in. It copies
-// game/ and screenshots/ from beside this file to /output and writes
-// /output/dossier.json, the summary the judge reads, with the vendored
-// make.fun library.
+// Ember Clash — entry point for a same-screen, two-player fighting game.
+// Crimson Ember meets teal Tide in one dusk-arena round; the playable build
+// lives in game/ as plain static files a desktop browser can open offline,
+// with no libraries and no network calls. Running this file gathers that
+// build plus the screenshots into the submission folder and produces the
+// judge-facing dossier record through the vendored make.fun helper.
 //
-// The game is Ember Clash: Ember (crimson fire) and Tide (teal water) fight
-// one round in a dusk arena. P1 moves with A/D, jumps with W, blocks with S,
-// punches with F, kicks with G and fires a special with H at full meter;
-// P2 uses the arrow keys, comma, period and slash. Health bars, a 60-second
-// timer, meter bars, hit sparks, hitstop, a K.O. banner and a winner screen
-// with rematch, synthesized sound, and deterministic ?shot= scenes for
-// screenshots (start, fight, ko, win).
+// Controls: P1 (A/D move, W jump, S block, F punch, G kick, H special at
+// full meter); P2 (arrow keys, comma, period, slash). The match shows health
+// bars, a 60-second timer, meter bars, hit sparks, hitstop, a K.O. banner
+// and a winner screen with rematch, plus synthesized sound and fixed
+// ?shot= scenes (start, fight, ko, win) for screenshots.
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Local preview: `node serve.ts`, then open http://localhost:8080. When not
+// inside the grader's container, set MAKEFUN_OUTPUT_DIR to choose where the
+// submission folder goes, e.g.:
+//   MAKEFUN_OUTPUT_DIR=out node main.ts (after mkdir -p out)
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';

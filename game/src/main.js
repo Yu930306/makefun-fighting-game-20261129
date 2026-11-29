@@ -1,205 +1,160 @@
-// Ember Clash — the game shell: canvas setup, the fixed-step loop, screens,
-// and the ?shot= staging hook for screenshots. A complete two-player
-// fighting game that plays offline in a desktop browser from static files.
-//
-// ?seed=N fixes the autopilot's randomness. ?shot=start|fight|ko|win (with
-// &seed=N) stages that scene instead of running the loop, paints it and
-// sets window.__shotReady for a screenshot.
-//
-// Controls — P1: A/D move, W jump, S block, F punch, G kick, H special.
-// P2: arrows move/jump/block, comma punch, period kick, slash special.
-// Space starts, R rematches; the on-screen START and REMATCH buttons are
-// clickable too.
+// Ember Clash — the main loop: owns the screen (title / fight / over),
+// steps the simulation on a fixed 1/60 s clock, paints each frame,
+// plays sounds on what just happened, and publishes the live state
+// the play-test reads as window.__game.
 
-import { ARENA, STEP, autopilot, makeGame, resetGame, stepGame } from './sim.js';
-import { drawGame, drawOverScreen, drawTitle } from './render.js';
-import { BUTTONS, hitButton, makeControls } from './input.js';
-import { sfx, unlockSound } from './sound.js';
-import { stageShot } from './shots.js';
+import { makeGame, stepGame } from './sim.js';
+import { renderGame } from './render.js';
+import { createInput } from './input.js';
+import { createSound } from './sound.js';
+import { setupShots } from './shots.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const statusEl = document.getElementById('status');
+const startBtn = document.getElementById('startBtn');
+const rematchBtn = document.getElementById('rematchBtn');
 
 const params = new URLSearchParams(location.search);
-const seedParam = Number(params.get('seed'));
-let seed = Number.isFinite(seedParam) ? seedParam >>> 0 : 20261129;
-function seededRandom() {
-  // Mulberry32: the staged scenes and the autopilot share one seedable
-  // source so a screenshot is reproducible from its URL alone.
-  seed = (seed + 0x6d2b79f5) >>> 0;
-  let t = seed;
-  t = Math.imul(t ^ (t >>> 15), t | 1);
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
-Math.random = seededRandom;
+const shotMode = params.has('shot');
 
-const game = makeGame();
-const controls = makeControls();
-let screen = 'title'; // title | fight | over
+let game = makeGame();
+let screen = 'title';
+const input = createInput();
+const sound = createSound();
 
-function resize() {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = Math.floor(1280 * dpr);
-  canvas.height = Math.floor(720 * dpr);
-  canvas.style.width = '100%';
-  canvas.style.height = '100%';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-resize();
-window.addEventListener('resize', resize);
+window.__game = null;
+window.__shotReady = false;
 
 function snapshot() {
   return {
     screen,
-    phase: game.phase,
-    timer: Math.ceil(game.timer),
-    hp1: Math.round(game.p1.hp),
-    hp2: Math.round(game.p2.hp),
-    x1: Math.round(game.p1.x),
-    x2: Math.round(game.p2.x),
-    meter1: Math.round(game.p1.meter),
-    meter2: Math.round(game.p2.meter),
-    winner: game.winner ? game.winner.name : null,
-    draw: game.draw,
-    projectiles: game.projectiles.length,
-    hitstop: game.hitstop,
+    state: {
+      phase: game.phase,
+      hp1: Math.round(game.p1.hp),
+      hp2: Math.round(game.p2.hp),
+      x1: Math.round(game.p1.x),
+      x2: Math.round(game.p2.x),
+      hitstop: game.hitstop,
+      winner: game.winner ? game.winner.name : null,
+      timer: Math.max(0, Math.ceil(game.timer)),
+      meter1: Math.round(game.p1.meter),
+      meter2: Math.round(game.p2.meter),
+      tick: game.tick,
+    },
   };
 }
-window.__game = { screen, state: snapshot() };
 
-function refreshStatus() {
-  const s = snapshot();
-  window.__game = { screen, state: s };
-  const line =
-    screen === 'title'
-      ? 'Ember Clash title screen. Press Space or click Start Fight.'
-      : screen === 'over'
-        ? `${s.winner ? `${s.winner} wins` : 'Draw'}. Press R or click Rematch.`
-        : `Fighting. Ember ${s.hp1} health, Tide ${s.hp2} health, ${s.timer} seconds left.`;
-  if (statusEl.textContent !== line) statusEl.textContent = line;
+function publishGame() {
+  window.__game = snapshot();
 }
 
-function playSfxFor(prevPhase, prevProj) {
-  if (game.phase !== prevPhase) {
-    if (game.phase === 'ko') sfx.ko();
-    else if (game.phase === 'over' && game.winner) sfx.win();
-  }
-  // A new fireball leaving a hand gets the special sound.
-  if (game.projectiles.length > prevProj) sfx.special();
-  if (game.lastJump) {
-    sfx.jump();
-    game.lastJump = false;
-  }
-  // The sim records what the last hit was, so each hit sounds like itself:
-  // a blocked hit clinks, a kick thuds, anything else is a punch.
-  if (game.lastHit) {
-    const hit = game.lastHit;
-    game.lastHit = null;
-    if (hit.kind === 'block') sfx.block();
-    else if (hit.kind === 'kick') sfx.kick();
-    else sfx.punch();
-  }
+function updateButtons() {
+  startBtn.style.display = screen === 'title' ? '' : 'none';
+  rematchBtn.style.display = screen === 'over' ? '' : 'none';
 }
 
+// A fresh bout, from the intro on. Any attack keys pressed before the
+// start (on the title screen) are thrown away, so the opening frame
+// never fires a strike by itself.
 function startFight() {
-  unlockSound();
-  controls.clear();
-  resetGame(game);
+  game = makeGame();
   screen = 'fight';
-  refreshStatus();
+  input.clearEdges();
+  sound.unlock();
+  updateButtons();
+  publishGame();
 }
 
-function backToTitle() {
-  resetGame(game);
-  screen = 'title';
-  refreshStatus();
+function draw() {
+  renderGame(ctx, game, screen);
+  publishGame();
 }
 
-window.addEventListener('keydown', (e) => {
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
-  unlockSound();
-  if (e.repeat) return;
-  if (screen === 'title' && (e.code === 'Space' || e.code === 'Enter')) {
+input.setActionHandler((action) => {
+  if (action === 'start') {
+    if (screen === 'title' || screen === 'over') startFight();
+  } else if (action === 'rematch') {
     startFight();
-    return;
-  }
-  if (screen === 'over' && (e.code === 'KeyR' || e.code === 'Space' || e.code === 'Enter')) {
-    startFight();
-    return;
-  }
-  if (screen === 'fight' && e.code === 'Escape') {
-    backToTitle();
-    return;
-  }
-  controls.keyDown(e.code);
-});
-
-window.addEventListener('keyup', (e) => {
-  controls.keyUp(e.code);
-});
-
-canvas.addEventListener('click', (e) => {
-  unlockSound();
-  const rect = canvas.getBoundingClientRect();
-  const px = ((e.clientX - rect.left) / rect.width) * ARENA.width;
-  const py = ((e.clientY - rect.top) / rect.height) * ARENA.height;
-  if (screen === 'title') {
-    if (hitButton(BUTTONS.title, px, py) === 'start') startFight();
-  } else if (screen === 'over') {
-    if (hitButton(BUTTONS.over, px, py) === 'rematch') startFight();
   }
 });
+input.attach();
 
-const shot = params.get('shot');
-if (shot) {
-  // Staged screenshot: paint the scene, then signal readiness.
-  const staged = stageShot(shot, game);
-  screen = staged === 'title' ? 'title' : staged === 'over' ? 'over' : 'fight';
-  const t = 1.234;
-  for (let i = 0; i < 3; i += 1) {
-    if (screen === 'title') drawTitle(ctx, game, t);
-    else if (screen === 'over') drawOverScreen(ctx, game, t);
-    else drawGame(ctx, game, t);
-  }
-  refreshStatus();
-  window.__shotReady = true;
+startBtn.addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  sound.unlock();
+  if (screen === 'title') startFight();
+});
+rematchBtn.addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  sound.unlock();
+  if (screen === 'over') startFight();
+});
+
+updateButtons();
+draw();
+
+// The screenshot driver takes over in shot mode: it steps the sim by
+// hand and paints exact frames, so no live loop runs here at all.
+if (shotMode) {
+  setupShots({
+    startFight,
+    getGame: () => game,
+    setGame: (g) => {
+      game = g;
+    },
+    setScreen: (s) => {
+      screen = s;
+      updateButtons();
+    },
+    draw,
+  });
 } else {
+  // Sound cues, from what changed since the previous frame.
+  let prevLastHit = null;
+  let prevPhase = game.phase;
+  let prevP1State = game.p1.state;
+  let prevP2State = game.p2.state;
+
   let last = performance.now();
   let acc = 0;
+  const STEP_MS = 1000 / 60;
+
   function frame(now) {
-    const dt = Math.min(0.1, (now - last) / 1000);
+    const dt = Math.min(100, now - last);
     last = now;
-    const t = now / 1000;
-    if (screen === 'fight') {
-      const prevPhase = game.phase;
-      const prevProj = game.projectiles.length;
-      if (game.hitstop > 0) {
-        // Hitstop: freeze the simulation for a few frames so a landed hit
-        // reads on screen, while the picture keeps drawing. The round
-        // timer freezes with it, as in a real fighting game.
-        game.hitstop -= 1;
-        acc = 0;
-      } else {
-        acc += dt;
-        while (acc >= STEP) {
-          stepGame(game, controls.p1, controls.p2);
-          acc -= STEP;
-        }
-      }
-      controls.consume();
-      playSfxFor(prevPhase, prevProj);
-      if (game.phase === 'over') screen = 'over';
-      drawGame(ctx, game, t);
-    } else if (screen === 'title') {
-      drawTitle(ctx, game, t);
-    } else {
-      drawOverScreen(ctx, game, t);
+    acc += dt;
+    let polled = null;
+    let steps = 0;
+    while (acc >= STEP_MS && steps < 3) {
+      if (!polled) polled = input.poll();
+      if (screen === 'fight') stepGame(game, polled.p1, polled.p2);
+      acc -= STEP_MS;
+      steps++;
     }
-    refreshStatus();
+    if (acc > STEP_MS * 3) acc = 0;
+
+    if (game.lastHit !== prevLastHit && game.lastHit) {
+      prevLastHit = game.lastHit;
+      const kind = game.lastHit.kind;
+      if (kind === 'punch') sound.punch();
+      else if (kind === 'kick') sound.kick();
+      else if (kind === 'block') sound.block();
+      else if (kind === 'special') sound.special();
+    }
+    if (game.phase === 'ko' && prevPhase !== 'ko') sound.ko();
+    if (game.p1.state === 'jump' && prevP1State !== 'jump') sound.jump();
+    if (game.p2.state === 'jump' && prevP2State !== 'jump') sound.jump();
+    prevPhase = game.phase;
+    prevP1State = game.p1.state;
+    prevP2State = game.p2.state;
+
+    if (screen === 'fight' && game.phase === 'over') {
+      screen = 'over';
+      updateButtons();
+    }
+
+    draw();
     requestAnimationFrame(frame);
   }
-  refreshStatus();
   requestAnimationFrame(frame);
 }

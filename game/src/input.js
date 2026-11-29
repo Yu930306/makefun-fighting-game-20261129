@@ -1,97 +1,103 @@
-// Ember Clash — keyboard and mouse input. P1 uses WASD + F/G/H, P2 uses the
-// arrow keys + comma/period/slash. Attack keys are edge-triggered (one press
-// is one move, holding does nothing), movement keys are held. Mouse clicks
-// hit the on-screen START and REMATCH buttons.
+// Ember Clash — keyboard input for two players on one keyboard.
+// Movement and block are level: held down, they stay on. Strikes, the
+// fireball and jumps are edge-triggered: one press, one action, holding
+// the key never auto-fires. Space starts, R restarts.
 
-export function makeInput() {
+const KEYMAP = {
+  KeyA: ['p1', 'left'],
+  KeyD: ['p1', 'right'],
+  KeyW: ['p1', 'jump'],
+  KeyS: ['p1', 'block'],
+  KeyF: ['p1', 'punch'],
+  KeyG: ['p1', 'kick'],
+  KeyH: ['p1', 'special'],
+  ArrowLeft: ['p2', 'left'],
+  ArrowRight: ['p2', 'right'],
+  ArrowUp: ['p2', 'jump'],
+  ArrowDown: ['p2', 'block'],
+  Comma: ['p2', 'punch'],
+  Period: ['p2', 'kick'],
+  Slash: ['p2', 'special'],
+};
+
+// Actions that fire once per press instead of while held.
+const EDGE_ACTIONS = new Set(['jump', 'punch', 'kick', 'special']);
+
+function freshInput() {
   return {
-    left: false, right: false, jump: false, block: false,
-    punch: false, kick: false, special: false,
+    p1: { left: false, right: false, jump: false, block: false, punch: false, kick: false, special: false },
+    p2: { left: false, right: false, jump: false, block: false, punch: false, kick: false, special: false },
   };
 }
 
-const P1_KEYS = {
-  KeyA: 'left', KeyD: 'right', KeyW: 'jump', KeyS: 'block',
-  KeyF: 'punch', KeyG: 'kick', KeyH: 'special',
-};
-const P2_KEYS = {
-  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'jump', ArrowDown: 'block',
-  Comma: 'punch', Period: 'kick', Slash: 'special',
-};
+export function createInput() {
+  const held = new Set();
+  const edges = new Set();
+  // Called with 'start' or 'rematch' when Space / R is pressed.
+  let onAction = null;
 
-export function makeControls() {
-  const p1 = makeInput();
-  const p2 = makeInput();
-  const pressed = { p1: new Set(), p2: new Set() };
-
-  function down(code, target, set) {
-    const field = (target === 1 ? P1_KEYS : P2_KEYS)[code];
-    if (!field) return false;
-    const state = target === 1 ? p1 : p2;
-    if (field === 'punch' || field === 'kick' || field === 'special' || field === 'jump') {
-      if (!set.has(code)) {
-        state[field] = true;
-        set.add(code);
+  function keyDown(e) {
+    const mapped = KEYMAP[e.code];
+    if (mapped) {
+      e.preventDefault();
+      if (!e.repeat) {
+        held.add(e.code);
+        if (EDGE_ACTIONS.has(mapped[1])) edges.add(e.code);
       }
-    } else {
-      state[field] = true;
+      return;
     }
-    return true;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat && onAction) onAction('start');
+      return;
+    }
+    if (e.code === 'KeyR') {
+      if (!e.repeat && onAction) onAction('rematch');
+    }
   }
 
-  function up(code, target, set) {
-    const field = (target === 1 ? P1_KEYS : P2_KEYS)[code];
-    if (!field) return false;
-    const state = target === 1 ? p1 : p2;
-    state[field] = false;
-    set.delete(code);
-    return true;
+  function keyUp(e) {
+    held.delete(e.code);
   }
 
-  return {
-    p1, p2,
-    keyDown(code) {
-      if (down(code, 1, pressed.p1)) return true;
-      if (down(code, 2, pressed.p2)) return true;
-      return false;
-    },
-    keyUp(code) {
-      if (up(code, 1, pressed.p1)) return true;
-      if (up(code, 2, pressed.p2)) return true;
-      return false;
-    },
-    /** One-shot presses are consumed exactly once per frame. The pressed sets
-     *  are NOT cleared here: a held key must not re-fire until it is released
-     *  (keyup) and pressed again. */
-    consume() {
-      for (const f of ['punch', 'kick', 'special', 'jump']) {
-        p1[f] = false;
-        p2[f] = false;
-      }
-    },
-    /** Drop every pending one-shot press and held-key record, so an attack
-     *  key pressed on the title or winner screen cannot leak into the next
-     *  round's first frame. Called when a fight starts. */
-    clear() {
-      for (const f of ['punch', 'kick', 'special', 'jump']) {
-        p1[f] = false;
-        p2[f] = false;
-      }
-      pressed.p1.clear();
-      pressed.p2.clear();
-    },
-  };
-}
-
-/** Button hit areas in canvas pixels: {x, y, w, h, action}. */
-export const BUTTONS = {
-  title: [{ x: 520, y: 400, w: 240, h: 56, action: 'start' }],
-  over: [{ x: 520, y: 330, w: 240, h: 56, action: 'rematch' }],
-};
-
-export function hitButton(list, px, py) {
-  for (const b of list) {
-    if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return b.action;
+  function blur() {
+    held.clear();
+    edges.clear();
   }
-  return null;
+
+  // Read the current input and consume this frame's edge presses.
+  // Level actions (move, block) read from held keys; edge actions
+  // (jump, strikes, fireball) read only from the press queue, so
+  // holding a strike key can never auto-fire it again.
+  function poll() {
+    const out = freshInput();
+    for (const code of held) {
+      const mapped = KEYMAP[code];
+      if (mapped && !EDGE_ACTIONS.has(mapped[1])) out[mapped[0]][mapped[1]] = true;
+    }
+    for (const code of edges) {
+      const mapped = KEYMAP[code];
+      if (mapped) out[mapped[0]][mapped[1]] = true;
+    }
+    edges.clear();
+    return out;
+  }
+
+  // Drop every queued edge press, e.g. keys mashed on the title screen
+  // before a fight starts, so the opening frame stays clean.
+  function clearEdges() {
+    edges.clear();
+  }
+
+  function setActionHandler(fn) {
+    onAction = fn;
+  }
+
+  function attach() {
+    window.addEventListener('keydown', keyDown);
+    window.addEventListener('keyup', keyUp);
+    window.addEventListener('blur', blur);
+  }
+
+  return { poll, clearEdges, setActionHandler, attach };
 }

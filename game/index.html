@@ -1,19 +1,74 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ember Clash — Two-Player Fighting Game</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1740; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
-  /* Read aloud, never shown: the status line screen readers announce. */
-  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #150e1d;
+    color: #f5efe4;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 16px;
+  }
+  #stage {
+    width: min(1280px, 96vw);
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #1d1038;
+    border: 2px solid #4b2560;
+    border-radius: 6px;
+  }
+  #controls {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    min-height: 52px;
+  }
+  button {
+    font: 800 20px Arial, sans-serif;
+    letter-spacing: 2px;
+    color: #1d1038;
+    background: #ffb347;
+    border: none;
+    border-radius: 6px;
+    padding: 12px 42px;
+    cursor: pointer;
+  }
+  button:hover { background: #ffcf7d; }
+  button:active { transform: translateY(1px); }
+  #rematchBtn { background: #2fa8c9; color: #08222e; }
+  #rematchBtn:hover { background: #7fd4e8; }
+  #hint {
+    font-size: 13px;
+    color: rgba(245, 239, 228, 0.6);
+    text-align: center;
+  }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Ember Clash: a two-player fighting game. Player one Ember uses A D to move, W to jump, S to block, F to punch, G to kick and H for a special. Player two Tide uses the arrow keys, comma to punch, period to kick and slash for a special."></canvas>
-<p id="status" role="status" aria-live="polite"></p>
-<script type="module" src="./src/main.js"></script>
+  <div id="stage">
+    <canvas id="game" width="1280" height="720"></canvas>
+  </div>
+  <div id="controls">
+    <button id="startBtn" type="button">START</button>
+    <button id="rematchBtn" type="button" style="display:none">REMATCH</button>
+  </div>
+  <div id="hint">P1 Ember — A/D move · W jump · S block · F punch · G kick · H fireball &nbsp;·&nbsp; P2 Tide — arrow keys · , punch · . kick · / fireball &nbsp;·&nbsp; Space to start · R to restart</div>
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>
